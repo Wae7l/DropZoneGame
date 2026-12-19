@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Dodge Zone — TV Receiver</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+    #tv-canvas { display: block; width: 100vw; height: 100vh; }
+    #status {
+      position: fixed; top: 16px; left: 16px;
+      color: #fff; font-family: -apple-system, system-ui, sans-serif;
+      background: rgba(0,0,0,0.65); padding: 10px 16px;
+      border-radius: 10px; font-size: 15px; font-weight: 600;
+      transition: opacity 0.4s;
+    }
+    #status.hidden { opacity: 0; }
+  </style>
+</head>
+<body>
+  <canvas id="tv-canvas"></canvas>
+  <div id="status">Waiting for game…</div>
+  <script>
+    const canvas = document.getElementById('tv-canvas');
+    const ctx = canvas.getContext('2d');
+    const statusEl = document.getElementById('status');
+
+    // TV native resolution (fallback chain)
+    const tvW = Math.max(Math.round(screen.width) || 0, Math.round(window.innerWidth) || 0, 1280);
+    const tvH = Math.max(Math.round(screen.height) || 0, Math.round(window.innerHeight) || 0, 720);
+    canvas.width = tvW;
+    canvas.height = tvH;
+
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, tvW, tvH);
+
+    let activeConnection = null;
+
+    function setStatus(text) {
+      statusEl.textContent = text;
+      statusEl.classList.remove('hidden');
+    }
+
+    function hideStatus() {
+      statusEl.classList.add('hidden');
+    }
+
+    async function handleConnection(connection) {
+      if (activeConnection) {
+        try { activeConnection.close(); } catch (e) {}
+      }
+      activeConnection = connection;
+      setStatus('Connected — waiting for game…');
+
+      // Tell sender our resolution
+      try {
+        connection.send(JSON.stringify({
+          type: 'tv-info',
+          width: tvW,
+          height: tvH
+        }));
+      } catch (e) {}
+
+      connection.onmessage = async (event) => {
+        const data = event.data;
+        if (typeof data === 'string') {
+          try {
+            const msg = JSON.parse(data);
+            if (msg.type === 'clear') {
+              ctx.fillStyle = '#000';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              setStatus('Match ended — waiting for next game…');
+            }
+            // 'hello' and 'setup' need no action
+          } catch (e) {}
+          return;
+        }
+        // Binary: JPEG frame
+        try {
+          const bitmap = await createImageBitmap(data);
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          bitmap.close();
+          hideStatus();
+        } catch (e) {
+          // ignore bad frame
+        }
+      };
+
+      connection.onclose = () => {
+        setStatus('Disconnected — waiting for game…');
+        if (activeConnection === connection) activeConnection = null;
+      };
+      connection.onterminate = () => {
+        setStatus('Session ended — waiting for game…');
+        if (activeConnection === connection) activeConnection = null;
+      };
+    }
+
+    if (navigator.presentation && navigator.presentation.receiver) {
+      navigator.presentation.receiver.connectionList.then(list => {
+        list.addEventListener('connectionavailable', event => {
+          handleConnection(event.connection);
+        });
+      });
+    } else {
+      setStatus('Presentation receiver not available in this browser');
+    }
+  </script>
+</body>
+</html>
