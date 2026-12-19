@@ -1,0 +1,1417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Dodge Zone — Multiplayer Camera Pose Game</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background-color: #030712; color: #f8fafc;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior: none;
+    }
+    .font-arcade { font-family: 'Space Grotesk', sans-serif; }
+    .hidden { display: none !important; pointer-events: none !important; }
+    @keyframes countPop { 0% { transform: scale(1.24); } 100% { transform: scale(1); } }
+    .count-pop { animation: countPop 0.2s ease-out; }
+    #webcam-video { position: fixed; left: -2px; top: -2px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    #game-canvas { touch-action: none; }
+    #menu-modal, #gameover-modal { -webkit-overflow-scrolling: touch; }
+    #hud-layer { padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+    #menu-modal { padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+    @media (max-width: 520px) {
+      #hud-layer > div:first-child { gap: 5px; }
+      #hud-layer > div:first-child > div:first-child { padding: 6px; gap: 5px; }
+      #hud-layer > div:first-child > div:nth-child(2) > div:last-child { padding: 6px 9px; min-width: 85px; }
+      #hud-round-timer { font-size: 23px; }
+      #hud-scores > div { padding: 4px 6px; gap: 5px; }
+      #hud-bottom-note { max-width: 95vw; font-size: 10px; }
+    }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); }
+    ::-webkit-scrollbar-thumb { background: rgba(99, 102, 241, 0.55); border-radius: 9999px; }
+  </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden bg-slate-950 text-white select-none">
+  <video id="webcam-video" playsinline webkit-playsinline autoplay muted></video>
+  <canvas id="game-canvas" class="block w-full h-full"></canvas>
+
+  <div id="hud-layer" class="hidden fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+    <div class="flex items-start justify-between gap-2 w-full">
+      <div class="pointer-events-auto flex items-center gap-2.5 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl px-3.5 py-2 shadow-xl">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Match</span>
+        <span id="hud-match-time" class="font-arcade text-lg sm:text-xl font-extrabold tabular-nums text-white">01:00</span>
+        <button id="btn-switch-camera" type="button" aria-label="Switch camera" title="Switch front/back camera"
+          class="px-2 py-1 rounded-xl bg-indigo-600 text-xs font-bold pointer-events-auto">↻ Cam</button>
+        <button id="btn-end-match" type="button"
+          class="ml-1 px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white transition cursor-pointer">
+          End
+        </button>
+      </div>
+      <div class="flex flex-col items-center">
+        <div id="hud-turn-badge" class="hidden mb-1.5 px-3 py-0.5 rounded-full text-xs font-arcade font-extrabold tracking-wide shadow"></div>
+        <div class="bg-slate-900/90 backdrop-blur-md border-2 border-indigo-500/80 rounded-2xl px-5 py-2 shadow-2xl flex flex-col items-center min-w-[144px]">
+          <span id="hud-round-label" class="text-[10px] sm:text-xs font-bold uppercase tracking-widest text-indigo-300">COUNTDOWN</span>
+          <span id="hud-round-timer" class="font-arcade text-3xl sm:text-4xl font-extrabold tabular-nums text-white leading-tight">5.0</span>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1.5">
+            <div id="hud-round-bar" class="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-all duration-75" style="width: 100%;"></div>
+          </div>
+        </div>
+      </div>
+      <div id="hud-scores" class="flex flex-col gap-1.5 min-w-[92px]"></div>
+    </div>
+    <div class="flex justify-center">
+      <div id="hud-bottom-note" class="bg-slate-900/85 backdrop-blur-md border border-slate-700/80 rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium text-slate-200 text-center shadow-lg">
+        0 hits: +3 • 1 hit: +2 • 2 hits: +1 • Away: 0
+      </div>
+    </div>
+  </div>
+
+  <div id="loading-layer" class="hidden fixed inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
+    <div class="w-11 h-11 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+    <h2 id="loading-title" class="font-arcade text-xl font-bold text-white">Starting Camera...</h2>
+    <p id="loading-desc" class="text-sm text-slate-400 mt-1 max-w-sm">Allow camera access to track players live.</p>
+  </div>
+
+  <div id="menu-modal" class="fixed inset-0 z-30 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+    <div class="w-full max-w-2xl bg-slate-900/95 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl my-auto">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-800">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-widest text-indigo-400">Camera Pose Arena</span>
+          <h1 class="font-arcade text-2xl sm:text-3xl font-extrabold text-white tracking-tight">DODGE ZONE</h1>
+        </div>
+        <button id="btn-toggle-boxes" type="button" aria-pressed="true"
+          class="self-start sm:self-auto flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-800 hover:bg-slate-700/90 border border-slate-700 text-xs font-bold text-slate-100 transition cursor-pointer">
+          <span id="boxes-indicator" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+          <span id="boxes-label">Detection Boxes: ON</span>
+        </button>
+      </div>
+
+      <div id="menu-notice" class="hidden mt-3 px-3.5 py-2.5 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs"></div>
+
+      <div class="mt-3 bg-slate-800/55 border border-slate-700 rounded-2xl p-3.5">
+        <label for="camera-select" class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-2">Camera</label>
+        <div class="flex flex-wrap gap-2">
+          <select id="camera-select" class="min-w-0 flex-1 basis-44 bg-slate-950 border border-slate-600 text-white rounded-xl px-3 py-2.5 text-sm" aria-label="Choose camera">
+            <option value="front">Front / Selfie camera</option>
+            <option value="back">Back / Rear camera</option>
+          </select>
+          <button id="btn-enable-camera" type="button" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-2.5 font-bold text-xs">Enable / Test Camera</button>
+        </div>
+        <p id="camera-status" role="status" aria-live="polite" class="text-[11px] text-slate-400 mt-2">Choose a camera, then allow access. Use HTTPS on phones.</p>
+      </div>
+
+      <div class="mt-4 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="bg-slate-800/55 border border-slate-800 rounded-2xl p-3.5">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Players</div>
+            <div id="player-count-pills" class="grid grid-cols-4 gap-2">
+              <button type="button" data-players="1" class="p-count-btn py-2 rounded-xl font-arcade font-bold text-sm bg-indigo-600 text-white shadow cursor-pointer">1</button>
+              <button type="button" data-players="2" class="p-count-btn py-2 rounded-xl font-arcade font-bold text-sm bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">2</button>
+              <button type="button" data-players="3" class="p-count-btn py-2 rounded-xl font-arcade font-bold text-sm bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">3</button>
+              <button type="button" data-players="4" class="p-count-btn py-2 rounded-xl font-arcade font-bold text-sm bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">4</button>
+            </div>
+          </div>
+          <div class="bg-slate-800/55 border border-slate-800 rounded-2xl p-3.5">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Mode</div>
+            <div id="mode-pills" class="grid grid-cols-2 gap-2">
+              <button type="button" data-mode="simultaneous" class="mode-btn py-2 px-2 rounded-xl font-bold text-xs bg-indigo-600 text-white shadow cursor-pointer">Together</button>
+              <button type="button" data-mode="turns" class="mode-btn py-2 px-2 rounded-xl font-bold text-xs bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">Take Turns</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-slate-800/55 border border-slate-800 rounded-2xl p-3.5">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Player Symbols</span>
+            <span class="text-[11px] text-slate-400">Shown above each player's head</span>
+          </div>
+          <div id="symbol-cards" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="bg-slate-800/55 border border-slate-800 rounded-2xl p-3.5">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Difficulty</div>
+            <div id="difficulty-pills" class="grid grid-cols-3 gap-2">
+              <button type="button" data-diff="easy" data-sec="5" data-zones="2"
+                class="diff-btn py-2 px-1.5 rounded-xl font-bold text-xs bg-emerald-600 text-white shadow cursor-pointer flex flex-col items-center">
+                <span>Easy</span><span class="text-[10px] font-normal opacity-90">5s • 2 Zones</span>
+              </button>
+              <button type="button" data-diff="medium" data-sec="3" data-zones="3"
+                class="diff-btn py-2 px-1.5 rounded-xl font-bold text-xs bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer flex flex-col items-center">
+                <span>Medium</span><span class="text-[10px] font-normal opacity-90">3s • 3 Zones</span>
+              </button>
+              <button type="button" data-diff="hard" data-sec="2" data-zones="4"
+                class="diff-btn py-2 px-1.5 rounded-xl font-bold text-xs bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer flex flex-col items-center">
+                <span>Hard</span><span class="text-[10px] font-normal opacity-90">2s • 4 Zones</span>
+              </button>
+            </div>
+          </div>
+          <div class="bg-slate-800/55 border border-slate-800 rounded-2xl p-3.5">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Match Time (Sec)</div>
+            <div id="duration-pills" class="grid grid-cols-4 gap-1.5">
+              <button type="button" data-sec="30" class="dur-btn py-2 rounded-xl font-bold text-xs bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">30s</button>
+              <button type="button" data-sec="60" class="dur-btn py-2 rounded-xl font-bold text-xs bg-indigo-600 text-white shadow cursor-pointer">60s</button>
+              <button type="button" data-sec="90" class="dur-btn py-2 rounded-xl font-bold text-xs bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">90s</button>
+              <input id="custom-duration-input" type="number" min="5" max="600" value="60" aria-label="Custom seconds"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl text-center text-xs font-bold text-white outline-none focus:border-indigo-500" />
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-slate-800/40 border border-slate-800/80 text-[11px] text-slate-300">
+          <span><strong class="text-emerald-400">0 hits:</strong> +3 pts</span>
+          <span><strong class="text-amber-300">1 hit:</strong> +2 pts</span>
+          <span><strong class="text-orange-400">2 hits:</strong> +1 pt</span>
+          <span><strong class="text-slate-400">Missing:</strong> 0 pts</span>
+        </div>
+
+        <!-- ===== CAST TO TV ===== -->
+        <div class="bg-slate-800/55 border border-slate-800 rounded-2xl p-3.5">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cast to TV</span>
+            <span id="cast-status-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">Not connected</span>
+          </div>
+          <div class="flex gap-2">
+            <button id="btn-cast-connect" type="button"
+              class="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-2.5 font-bold text-xs text-white">Connect to TV</button>
+            <button id="btn-cast-disconnect" type="button"
+              class="hidden rounded-xl bg-rose-600 hover:bg-rose-500 px-3 py-2.5 font-bold text-xs text-white">Disconnect</button>
+          </div>
+          <p id="cast-help" class="text-[11px] text-slate-400 mt-2">
+            Casts the game canvas only (no HUD) to a Chromecast/TV on the same Wi-Fi. The game renders at the TV's native resolution. Requires Chrome + HTTPS. On iOS use AirPlay screen mirroring instead.
+          </p>
+        </div>
+
+        <button id="btn-start-match" type="button"
+          class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 hover:from-indigo-400 hover:to-pink-400 font-arcade font-extrabold text-base sm:text-lg text-white shadow-xl transition transform active:scale-[0.99] cursor-pointer">
+          START GAME
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gameover-modal" class="hidden fixed inset-0 z-30 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl text-center my-auto">
+      <div class="text-3xl mb-1">🏆</div>
+      <div class="text-[11px] font-bold uppercase tracking-widest text-indigo-400">Final Standings</div>
+      <h2 id="gameover-winner" class="font-arcade text-2xl sm:text-3xl font-extrabold text-white mt-0.5 mb-4">Winner</h2>
+      <div id="gameover-list" class="space-y-2.5 text-left mb-6 max-h-60 overflow-y-auto pr-1"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <button id="btn-retry" type="button"
+          class="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 font-arcade font-bold text-sm sm:text-base text-white shadow-lg transition cursor-pointer">
+          Retry
+        </button>
+        <button id="btn-main-menu" type="button"
+          class="py-3 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-arcade font-bold text-sm sm:text-base text-white transition cursor-pointer">
+          Main Menu
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    window.MediaPipeVisionPromise = import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+    window.MediaPipeVisionPromise.catch(err => console.warn('MediaPipe import:', err));
+  </script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const PLAYER_COLORS = [
+        { hex: '#38bdf8', tint: 'rgba(56, 189, 248, 0.22)' },
+        { hex: '#f43f5e', tint: 'rgba(244, 63, 94, 0.22)' },
+        { hex: '#a855f7', tint: 'rgba(168, 85, 247, 0.22)' },
+        { hex: '#f59e0b', tint: 'rgba(245, 158, 11, 0.22)' }
+      ];
+      const SYMBOL_POOL = ['🚀', '⚡', '🔥', '🌟', '👾', '🦊', '💎', '🎯'];
+      const SKELETON_EDGES = [
+        [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+        [11, 23], [12, 24], [23, 24],
+        [23, 25], [25, 27], [24, 26], [26, 28]
+      ];
+
+      const state = {
+        playerCount: 1,
+        symbols: ['🚀', '⚡', '🔥', '🌟'],
+        showDetectionBoxes: true,
+        playMode: 'simultaneous',
+        difficulty: 'easy',
+        roundDuration: 5.0,
+        zoneCount: 2,
+        matchDuration: 60,
+        running: false,
+        phase: 'IDLE',
+        matchRemaining: 60,
+        roundRemaining: 5.0,
+        evalRemaining: 0,
+        roundCount: 0,
+        turnIndex: 0,
+        lastTime: 0,
+        lastSecondTick: null,
+        rafId: null,
+        timers: [],
+        stream: null,
+        cameraRequest: 0,
+        selectedCamera: 'front',
+        cameraBusy: false,
+        mirrorCamera: true,
+        detectionErrors: 0,
+        lastDetectAt: 0,
+        landmarker: null,
+        modelLoaded: false,
+        demoMode: false,
+        demoPos: { x: 0.5, y: 0.5 },
+        lastVideoTime: -1,
+        players: [],
+        zones: [],
+        popups: [],
+
+        // === CAST STATE ===
+        castActive: false,
+        castConnection: null,
+        castWidth: 1920,
+        castHeight: 1080
+      };
+
+      const video = document.getElementById('webcam-video');
+      const cameraSelect = document.getElementById('camera-select');
+      const cameraStatus = document.getElementById('camera-status');
+      const cameraButton = document.getElementById('btn-enable-camera');
+      const switchButton = document.getElementById('btn-switch-camera');
+      const canvas = document.getElementById('game-canvas');
+      const ctx = canvas.getContext('2d');
+
+      const hudLayer = document.getElementById('hud-layer');
+      const loadingLayer = document.getElementById('loading-layer');
+      const loadingTitle = document.getElementById('loading-title');
+      const loadingDesc = document.getElementById('loading-desc');
+      const menuModal = document.getElementById('menu-modal');
+      const menuNotice = document.getElementById('menu-notice');
+      const btnToggleBoxes = document.getElementById('btn-toggle-boxes');
+      const boxesIndicator = document.getElementById('boxes-indicator');
+      const boxesLabel = document.getElementById('boxes-label');
+      const symbolCards = document.getElementById('symbol-cards');
+      const customDurationInput = document.getElementById('custom-duration-input');
+      const hudMatchTime = document.getElementById('hud-match-time');
+      const hudTurnBadge = document.getElementById('hud-turn-badge');
+      const hudRoundLabel = document.getElementById('hud-round-label');
+      const hudRoundTimer = document.getElementById('hud-round-timer');
+      const hudRoundBar = document.getElementById('hud-round-bar');
+      const hudScores = document.getElementById('hud-scores');
+      const hudBottomNote = document.getElementById('hud-bottom-note');
+      const gameoverModal = document.getElementById('gameover-modal');
+      const gameoverWinner = document.getElementById('gameover-winner');
+      const gameoverList = document.getElementById('gameover-list');
+
+      // =====================================================================
+      // CAST CANVASES + HELPERS
+      // =====================================================================
+      const castCanvas = document.createElement('canvas');
+      const castCtx = castCanvas.getContext('2d');
+      const sendCanvas = document.createElement('canvas');
+      const sendCtx = sendCanvas.getContext('2d');
+      let frameInFlight = false;
+      let lastCastFrameAt = 0;
+
+      function getWorldSize() {
+        if (state.castActive) return { w: state.castWidth, h: state.castHeight };
+        return { w: window.innerWidth, h: window.innerHeight };
+      }
+
+      function updateCastStatus(text, kind) {
+        const badge = document.getElementById('cast-status-badge');
+        if (!badge) return;
+        badge.textContent = text;
+        const cls = kind === 'ok' ? 'bg-emerald-600 text-white'
+          : kind === 'error' ? 'bg-rose-600 text-white'
+          : kind === 'connecting' ? 'bg-amber-600 text-white'
+          : 'bg-slate-700 text-slate-300';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full ' + cls;
+      }
+
+      function setupCastCanvases() {
+        castCanvas.width = Math.max(1, state.castWidth);
+        castCanvas.height = Math.max(1, state.castHeight);
+        const maxDim = 1024;
+        const scale = Math.min(maxDim / state.castWidth, maxDim / state.castHeight);
+        sendCanvas.width = Math.max(1, Math.round(state.castWidth * scale));
+        sendCanvas.height = Math.max(1, Math.round(state.castHeight * scale));
+      }
+
+      async function connectToTV() {
+        if (!('presentation' in navigator)) {
+          updateCastStatus('Not supported (use Chrome)', 'error');
+          return;
+        }
+        if (state.castActive || state.castConnection) return;
+        updateCastStatus('Connecting…', 'connecting');
+        try {
+          const receiverUrl = new URL('receiver.html', window.location.href).href;
+          const request = new PresentationRequest([receiverUrl]);
+          const connection = await request.start();
+          state.castConnection = connection;
+          connection.onclose = () => onCastClosed();
+          connection.onterminate = () => onCastClosed();
+          connection.onmessage = handleCastMessage;
+          state.castWidth = 1920;
+          state.castHeight = 1080;
+          state.castActive = true;
+          setupCastCanvases();
+          try { connection.send(JSON.stringify({ type: 'hello' })); } catch (e) {}
+          updateCastStatus('Connected', 'ok');
+          document.getElementById('btn-cast-connect').classList.add('hidden');
+          document.getElementById('btn-cast-disconnect').classList.remove('hidden');
+        } catch (err) {
+          console.warn('Cast connect error:', err);
+          if (err && (err.name === 'NotFoundError' || err.name === 'NotAllowedError')) {
+            updateCastStatus('No TV / cancelled', 'error');
+          } else {
+            updateCastStatus('Cast failed', 'error');
+          }
+        }
+      }
+
+      function handleCastMessage(event) {
+        if (typeof event.data !== 'string') return;
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'tv-info') {
+            const w = parseInt(msg.width, 10);
+            const h = parseInt(msg.height, 10);
+            if (w > 0 && h > 0) {
+              state.castWidth = w;
+              state.castHeight = h;
+              setupCastCanvases();
+              if (state.castConnection) {
+                try {
+                  state.castConnection.send(JSON.stringify({ type: 'setup', width: w, height: h }));
+                } catch (e) {}
+              }
+              updateCastStatus(`Connected ${w}×${h}`, 'ok');
+            }
+          }
+        } catch (e) {}
+      }
+
+      function onCastClosed() {
+        state.castActive = false;
+        state.castConnection = null;
+        frameInFlight = false;
+        updateCastStatus('Not connected', 'idle');
+        document.getElementById('btn-cast-connect').classList.remove('hidden');
+        document.getElementById('btn-cast-disconnect').classList.add('hidden');
+        if (state.running) spawnZones();
+      }
+
+      function disconnectTV() {
+        if (state.castConnection) {
+          try { state.castConnection.terminate(); } catch (e) {}
+        } else {
+          onCastClosed();
+        }
+      }
+
+      async function sendCastFrame() {
+        if (frameInFlight || !state.castActive || !state.castConnection) return;
+        if (castCanvas.width === 0 || sendCanvas.width === 0) return;
+        frameInFlight = true;
+        try {
+          sendCtx.drawImage(castCanvas, 0, 0, sendCanvas.width, sendCanvas.height);
+          const blob = await new Promise(resolve => sendCanvas.toBlob(resolve, 'image/jpeg', 0.72));
+          if (blob) await state.castConnection.send(blob);
+        } catch (e) {}
+        frameInFlight = false;
+      }
+
+      function mirrorCastToPhone() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        ctx.clearRect(0, 0, vw, vh);
+        ctx.fillStyle = '#030712';
+        ctx.fillRect(0, 0, vw, vh);
+        const scale = Math.min(vw / state.castWidth, vh / state.castHeight);
+        const dw = state.castWidth * scale;
+        const dh = state.castHeight * scale;
+        const dx = (vw - dw) / 2;
+        const dy = (vh - dh) / 2;
+        ctx.drawImage(castCanvas, dx, dy, dw, dh);
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
+        ctx.fillRect(dx + 8, dy + 8, 150, 28);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 12px "Inter", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('● CASTING TO TV', dx + 16, dy + 22);
+      }
+
+      document.getElementById('btn-cast-connect').addEventListener('click', connectToTV);
+      document.getElementById('btn-cast-disconnect').addEventListener('click', disconnectTV);
+
+      // =====================================================================
+      // AUDIO
+      // =====================================================================
+      let audioCtx = null;
+      function unlockAudio() {
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!audioCtx && AC) audioCtx = new AC();
+          if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        } catch (_) {}
+      }
+      function tone(freq, dur, wave = 'sine', vol = 0.16, delay = 0) {
+        if (!audioCtx) return;
+        try {
+          const t = audioCtx.currentTime + delay;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = wave;
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(vol, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(t);
+          osc.stop(t + dur);
+        } catch (_) {}
+      }
+      const sound = {
+        tick(urgent) { tone(urgent ? 880 : 560, 0.08, 'triangle', 0.14); },
+        spawn() { tone(440, 0.08, 'sine', 0.12, 0); tone(660, 0.11, 'sine', 0.12, 0.06); },
+        safe() { tone(523.25, 0.11, 'triangle', 0.2, 0); tone(659.25, 0.11, 'triangle', 0.2, 0.08); tone(783.99, 0.22, 'triangle', 0.22, 0.16); },
+        hit() { tone(175, 0.24, 'sawtooth', 0.2, 0); tone(130, 0.28, 'sawtooth', 0.2, 0.09); },
+        end() { tone(523.25, 0.14, 'triangle', 0.18, 0); tone(659.25, 0.14, 'triangle', 0.18, 0.13); tone(783.99, 0.14, 'triangle', 0.18, 0.26); tone(1046.5, 0.4, 'triangle', 0.22, 0.39); }
+      };
+      function clearTimers() {
+        if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
+        state.timers.forEach(id => clearTimeout(id));
+        state.timers = [];
+      }
+
+      // =====================================================================
+      // MENU
+      // =====================================================================
+      function renderSymbolCards() {
+        symbolCards.innerHTML = '';
+        for (let i = 0; i < state.playerCount; i++) {
+          const color = PLAYER_COLORS[i];
+          const chosen = state.symbols[i] || SYMBOL_POOL[i];
+          const card = document.createElement('div');
+          card.className = 'bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2';
+          const buttons = SYMBOL_POOL.map(sym => {
+            const active = sym === chosen;
+            const taken = state.symbols.slice(0, state.playerCount).some((s, idx) => idx !== i && s === sym);
+            return `<button type="button" data-idx="${i}" data-sym="${sym}"
+              class="sym-btn w-7 h-7 rounded-lg flex items-center justify-center text-base transition cursor-pointer ${
+                active ? 'bg-indigo-600 ring-2 ring-white scale-105'
+                : taken ? 'bg-slate-800/40 opacity-35 hover:opacity-75'
+                : 'bg-slate-800 hover:bg-slate-700'
+              }">${sym}</button>`;
+          }).join('');
+          card.innerHTML = `
+            <div class="flex items-center justify-between">
+              <span class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                <span class="w-2.5 h-2.5 rounded-full" style="background:${color.hex};"></span>
+                Slot ${i + 1}
+              </span>
+              <span class="text-lg leading-none">${chosen}</span>
+            </div>
+            <div class="flex items-center justify-between gap-1">${buttons}</div>`;
+          symbolCards.appendChild(card);
+        }
+      }
+      symbolCards.addEventListener('click', (e) => {
+        const btn = e.target.closest('.sym-btn');
+        if (!btn) return;
+        const idx = parseInt(btn.dataset.idx, 10);
+        const sym = btn.dataset.sym;
+        if (isNaN(idx) || !sym) return;
+        const prevIdx = state.symbols.findIndex((s, i) => i !== idx && s === sym);
+        if (prevIdx !== -1) state.symbols[prevIdx] = state.symbols[idx];
+        state.symbols[idx] = sym;
+        renderSymbolCards();
+      });
+      btnToggleBoxes.addEventListener('click', () => {
+        state.showDetectionBoxes = !state.showDetectionBoxes;
+        btnToggleBoxes.setAttribute('aria-pressed', String(state.showDetectionBoxes));
+        if (state.showDetectionBoxes) {
+          boxesIndicator.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+          boxesLabel.textContent = 'Detection Boxes: ON';
+        } else {
+          boxesIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+          boxesLabel.textContent = 'Detection Boxes: OFF';
+        }
+      });
+      document.getElementById('player-count-pills').addEventListener('click', (e) => {
+        const btn = e.target.closest('.p-count-btn');
+        if (!btn) return;
+        state.playerCount = parseInt(btn.dataset.players, 10);
+        document.querySelectorAll('.p-count-btn').forEach(b => {
+          const active = parseInt(b.dataset.players, 10) === state.playerCount;
+          b.className = `p-count-btn py-2 rounded-xl font-arcade font-bold text-sm cursor-pointer ${
+            active ? 'bg-indigo-600 text-white shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+          }`;
+        });
+        renderSymbolCards();
+      });
+      document.getElementById('mode-pills').addEventListener('click', (e) => {
+        const btn = e.target.closest('.mode-btn');
+        if (!btn) return;
+        state.playMode = btn.dataset.mode;
+        document.querySelectorAll('.mode-btn').forEach(b => {
+          const active = b.dataset.mode === state.playMode;
+          b.className = `mode-btn py-2 px-2 rounded-xl font-bold text-xs cursor-pointer ${
+            active ? 'bg-indigo-600 text-white shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+          }`;
+        });
+      });
+      document.getElementById('difficulty-pills').addEventListener('click', (e) => {
+        const btn = e.target.closest('.diff-btn');
+        if (!btn) return;
+        state.difficulty = btn.dataset.diff;
+        state.roundDuration = parseFloat(btn.dataset.sec);
+        state.zoneCount = parseInt(btn.dataset.zones, 10);
+        document.querySelectorAll('.diff-btn').forEach(b => {
+          const active = b.dataset.diff === state.difficulty;
+          let activeCls = 'bg-emerald-600';
+          if (b.dataset.diff === 'medium') activeCls = 'bg-amber-600';
+          if (b.dataset.diff === 'hard') activeCls = 'bg-rose-600';
+          b.className = `diff-btn py-2 px-1.5 rounded-xl font-bold text-xs cursor-pointer flex flex-col items-center ${
+            active ? `${activeCls} text-white shadow` : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+          }`;
+        });
+      });
+      function syncDurationButtons(sec) {
+        document.querySelectorAll('.dur-btn').forEach(b => {
+          const active = parseInt(b.dataset.sec, 10) === sec;
+          b.className = `dur-btn py-2 rounded-xl font-bold text-xs cursor-pointer ${
+            active ? 'bg-indigo-600 text-white shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+          }`;
+        });
+      }
+      document.getElementById('duration-pills').addEventListener('click', (e) => {
+        const btn = e.target.closest('.dur-btn');
+        if (!btn) return;
+        const sec = parseInt(btn.dataset.sec, 10);
+        state.matchDuration = sec;
+        customDurationInput.value = sec;
+        syncDurationButtons(sec);
+      });
+      customDurationInput.addEventListener('input', () => {
+        const val = parseInt(customDurationInput.value, 10);
+        if (!isNaN(val) && val >= 5) {
+          state.matchDuration = Math.min(600, val);
+          syncDurationButtons(state.matchDuration);
+        }
+      });
+      renderSymbolCards();
+
+      // =====================================================================
+      // CANVAS / CAMERA / POSE
+      // =====================================================================
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 250));
+      resizeCanvas();
+
+      function updateDemoPointer(clientX, clientY) {
+        if (state.castActive) {
+          const scale = Math.min(window.innerWidth / state.castWidth, window.innerHeight / state.castHeight);
+          const dw = state.castWidth * scale;
+          const dh = state.castHeight * scale;
+          const dx = (window.innerWidth - dw) / 2;
+          const dy = (window.innerHeight - dh) / 2;
+          const relX = (clientX - dx) / dw;
+          const relY = (clientY - dy) / dh;
+          state.demoPos.x = Math.max(0.05, Math.min(0.95, relX));
+          state.demoPos.y = Math.max(0.15, Math.min(0.92, relY));
+        } else {
+          state.demoPos.x = Math.max(0.05, Math.min(0.95, clientX / window.innerWidth));
+          state.demoPos.y = Math.max(0.15, Math.min(0.92, clientY / window.innerHeight));
+        }
+      }
+      canvas.addEventListener('pointermove', (e) => updateDemoPointer(e.clientX, e.clientY));
+      canvas.addEventListener('pointerdown', (e) => updateDemoPointer(e.clientX, e.clientY));
+
+      function stopCamera() {
+        state.cameraRequest++;
+        if (state.stream) state.stream.getTracks().forEach(track => track.stop());
+        state.stream = null;
+        video.pause();
+        video.srcObject = null;
+        state.lastVideoTime = -1;
+      }
+      function cameraMessage(error) {
+        if (!window.isSecureContext) return 'Camera requires HTTPS (or localhost).';
+        if (!navigator.mediaDevices?.getUserMedia) return 'Camera access API unavailable in this browser.';
+        if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') return 'Camera permission denied.';
+        if (error?.name === 'NotFoundError') return 'No matching camera found.';
+        if (error?.name === 'NotReadableError') return 'Camera is busy.';
+        return 'Camera error: ' + (error?.message || String(error));
+      }
+      async function refreshCameras() {
+        if (!navigator.mediaDevices?.enumerateDevices) return;
+        try {
+          const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId);
+          const current = cameraSelect.value;
+          cameraSelect.innerHTML = '';
+          for (const [value, label] of [['front', 'Front / Selfie camera'], ['back', 'Back / Rear camera']]) {
+            cameraSelect.add(new Option(label, value));
+          }
+          devices.forEach((d, i) => cameraSelect.add(new Option(d.label || `Camera ${i + 1}`, 'id:' + d.deviceId)));
+          if ([...cameraSelect.options].some(o => o.value === current)) cameraSelect.value = current;
+          else cameraSelect.value = state.selectedCamera === 'back' ? 'back' : 'front';
+        } catch (err) { console.warn('Camera enumeration:', err); }
+      }
+      function cameraConstraints(selection) {
+        const base = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } };
+        if (selection.startsWith('id:')) base.deviceId = { exact: selection.substring(3) };
+        else base.facingMode = { ideal: selection === 'back' ? 'environment' : 'user' };
+        return { video: base, audio: false };
+      }
+      async function openCamera() {
+        if (state.cameraBusy) return false;
+        state.cameraBusy = true;
+        cameraButton.disabled = true;
+        switchButton.disabled = true;
+        const requestId = ++state.cameraRequest;
+        cameraStatus.textContent = 'Requesting camera permission…';
+        try {
+          if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('Secure HTTPS context required');
+          if (state.stream) state.stream.getTracks().forEach(track => track.stop());
+          state.stream = null;
+          video.pause();
+          video.srcObject = null;
+          const selection = cameraSelect.value;
+          let stream;
+          try { stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(selection)); }
+          catch (err) {
+            if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || selection.startsWith('id:')) throw err;
+            const fallback = selection === 'back' ? 'environment' : 'user';
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: fallback } }, audio: false });
+          }
+          if (requestId !== state.cameraRequest) { stream.getTracks().forEach(t => t.stop()); return false; }
+          state.stream = stream;
+          video.srcObject = stream;
+          video.muted = true;
+          video.setAttribute('playsinline', '');
+          await video.play();
+          if (!video.videoWidth) {
+            await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => { cleanup(); reject(new Error('Camera video timed out')); }, 12000);
+              const ready = () => { cleanup(); resolve(); };
+              const cleanup = () => { clearTimeout(timer); video.removeEventListener('loadedmetadata', ready); };
+              video.addEventListener('loadedmetadata', ready);
+              if (video.videoWidth) ready();
+            });
+          }
+          const label = stream.getVideoTracks()[0]?.label || 'camera';
+          state.selectedCamera = selection;
+          state.mirrorCamera = selection === 'front' || (selection.startsWith('id:') && /front|face|selfie|user/i.test(label));
+          state.lastVideoTime = -1;
+          state.demoMode = false;
+          cameraStatus.textContent = 'Ready: ' + label;
+          await refreshCameras();
+          return true;
+        } catch (err) {
+          console.warn('Camera:', err);
+          stopCamera();
+          cameraStatus.textContent = cameraMessage(err);
+          return false;
+        } finally {
+          state.cameraBusy = false;
+          cameraButton.disabled = false;
+          switchButton.disabled = false;
+        }
+      }
+      async function loadPoseModel() {
+        if (state.modelLoaded && state.landmarker) return true;
+        loadingTitle.textContent = 'Loading Body Tracker...';
+        loadingDesc.textContent = 'Loading pose detection (internet required).';
+        try {
+          let visionModule = window.MediaPipeVisionPromise;
+          for (let i = 0; !visionModule && i < 100; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            visionModule = window.MediaPipeVisionPromise;
+          }
+          if (!visionModule) throw new Error('MediaPipe module did not load');
+          const { PoseLandmarker, FilesetResolver } = await visionModule;
+          const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+          const options = delegate => ({
+            baseOptions: {
+              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+              delegate
+            },
+            runningMode: 'VIDEO', numPoses: 4,
+            minPoseDetectionConfidence: 0.45,
+            minPosePresenceConfidence: 0.45,
+            minTrackingConfidence: 0.45
+          });
+          try { state.landmarker = await PoseLandmarker.createFromOptions(vision, options('GPU')); }
+          catch (gpuError) {
+            console.warn('GPU pose detection not supported, using CPU:', gpuError);
+            state.landmarker = await PoseLandmarker.createFromOptions(vision, options('CPU'));
+          }
+          state.modelLoaded = true;
+          return true;
+        } catch (err) {
+          cameraStatus.textContent = 'Body tracker could not load: ' + (err.message || err);
+          console.warn('Pose tracker:', err);
+          return false;
+        }
+      }
+      async function setupCameraAndPose() {
+        loadingLayer.classList.remove('hidden');
+        loadingTitle.textContent = 'Starting Camera...';
+        loadingDesc.textContent = 'Allow camera access when prompted.';
+        try {
+          const cameraReady = state.stream?.active && video.readyState >= 2 ? true : await openCamera();
+          if (!cameraReady) throw new Error(cameraStatus.textContent);
+          if (!await loadPoseModel()) throw new Error(cameraStatus.textContent);
+          state.demoMode = false;
+          menuNotice.classList.add('hidden');
+          return true;
+        } catch (err) {
+          state.demoMode = true;
+          menuNotice.textContent = (cameraStatus.textContent.startsWith('Body tracker') ? cameraStatus.textContent : cameraMessage(err)) + ' Pointer practice mode is available, but the camera is not tracking players.';
+          menuNotice.classList.remove('hidden');
+          return false;
+        } finally { loadingLayer.classList.add('hidden'); }
+      }
+      cameraButton.addEventListener('click', async () => { await openCamera(); });
+      cameraSelect.addEventListener('change', () => { state.selectedCamera = cameraSelect.value; cameraStatus.textContent = 'Camera selected. Tap Enable / Test Camera to activate.'; });
+      switchButton.addEventListener('click', async () => {
+        if (state.cameraBusy) return;
+        const previous = cameraSelect.value;
+        cameraSelect.value = previous === 'back' ? 'front' : 'back';
+        state.selectedCamera = cameraSelect.value;
+        const worked = await openCamera();
+        if (!worked) {
+          state.demoMode = true;
+          hudBottomNote.textContent = cameraStatus.textContent;
+        }
+      });
+      navigator.mediaDevices?.addEventListener?.('devicechange', refreshCameras);
+      refreshCameras();
+
+      function buildBodyBoxFromLandmarks(landmarks) {
+        const { w: vw, h: vh } = getWorldSize();
+        const screenPts = landmarks.map(lm => ({
+          x: (1 - lm.x) * vw,
+          y: lm.y * vh,
+          visibility: lm.visibility !== undefined ? lm.visibility : 1
+        }));
+        const visible = screenPts.filter(p => p.visibility > 0.35);
+        const pts = visible.length >= 4 ? visible : screenPts;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const padX = Math.max(20, (maxX - minX) * 0.14);
+        const padTop = Math.max(26, (maxY - minY) * 0.12);
+        const padBot = Math.max(18, (maxY - minY) * 0.08);
+        const x = Math.max(8, minX - padX);
+        const y = Math.max(64, minY - padTop);
+        const w = Math.min(vw - x - 8, (maxX - minX) + padX * 2);
+        const h = Math.min(vh - y - 12, (maxY - minY) + padTop + padBot);
+        return { bbox: { x, y, w, h }, centerX: x + w / 2, topY: y, screenLandmarks: screenPts, rawLandmarks: landmarks };
+      }
+
+      function detectPlayers() {
+        const { w: vw, h: vh } = getWorldSize();
+        if (state.demoMode) {
+          const activeIdx = state.playMode === 'turns' ? state.turnIndex : 0;
+          state.players.forEach((p, idx) => {
+            if (idx === activeIdx) {
+              const bw = Math.min(130, vw * 0.15);
+              const bh = Math.min(200, vh * 0.25);
+              const cx = state.demoPos.x * vw;
+              const cy = state.demoPos.y * vh;
+              const x = Math.max(12, Math.min(vw - bw - 12, cx - bw / 2));
+              const y = Math.max(72, Math.min(vh - bh - 16, cy - bh / 2));
+              p.trackedBody = {
+                bbox: { x, y, w: bw, h: bh }, centerX: x + bw / 2, topY: y,
+                screenLandmarks: [{ x: x + bw / 2, y: y + 18, visibility: 1 }], rawLandmarks: null
+              };
+            } else {
+              p.trackedBody = null;
+            }
+          });
+          return;
+        }
+        if (!state.modelLoaded || !state.landmarker || video.readyState < 2) return;
+        if (video.currentTime === state.lastVideoTime) return;
+        state.lastVideoTime = video.currentTime;
+        const res = state.landmarker.detectForVideo(video, performance.now());
+        const poses = (res && res.landmarks) ? res.landmarks : [];
+        const bodies = poses.map(buildBodyBoxFromLandmarks).sort((a, b) => a.centerX - b.centerX);
+        if (state.playMode === 'turns') {
+          const activePlayer = state.players[state.turnIndex];
+          state.players.forEach((p, idx) => { p.trackedBody = (idx === state.turnIndex && bodies[0]) ? bodies[0] : null; });
+          if (activePlayer && !bodies[0]) activePlayer.trackedBody = null;
+          return;
+        }
+        for (let i = 0; i < state.players.length; i++) {
+          state.players[i].trackedBody = bodies[i] || null;
+        }
+      }
+
+      // =====================================================================
+      // ZONES
+      // =====================================================================
+      function spawnZones() {
+        const { w: vw, h: vh } = getWorldSize();
+        state.zones = [];
+        const topSafe = Math.min(126, vh * 0.16);
+        const edgePad = 20;
+        const count = state.zoneCount;
+        const maxW = Math.min(220, vw * 0.24);
+        const minW = Math.max(96, vw * 0.11);
+        const maxH = Math.min(220, vh * 0.26);
+        const minH = Math.max(96, vh * 0.13);
+        let tries = 0;
+        while (state.zones.length < count && tries < 240) {
+          tries++;
+          const w = Math.round(minW + Math.random() * (maxW - minW));
+          const h = Math.round(minH + Math.random() * (maxH - minH));
+          const padShiftX = state.difficulty === 'medium' ? w * 0.22 : 0;
+          const padShiftY = state.difficulty === 'medium' ? h * 0.22 : 0;
+          const minX = edgePad + padShiftX;
+          const maxX = Math.max(minX + 12, vw - w - edgePad - padShiftX);
+          const minY = topSafe + padShiftY;
+          const maxY = Math.max(minY + 12, vh - h - edgePad - padShiftY);
+          const x = Math.round(minX + Math.random() * (maxX - minX));
+          const y = Math.round(minY + Math.random() * (maxY - minY));
+          const overlaps = state.zones.some(z => {
+            const gap = state.difficulty === 'hard' ? 26 : 18;
+            return !(x + w + gap < z.x || x - gap > z.x + z.w || y + h + gap < z.y || y - gap > z.y + z.h);
+          });
+          if (!overlaps) {
+            const dir = Math.random() * Math.PI * 2;
+            const spd = Math.min(vw, vh) * (0.22 + Math.random() * 0.12);
+            state.zones.push({
+              id: state.zones.length + 1, x, y, w, h, baseX: x, baseY: y,
+              axis: Math.random() < 0.5 ? 'x' : 'y',
+              phase: Math.random() * Math.PI * 2,
+              freq: 3.1 + Math.random() * 1.2,
+              vx: Math.cos(dir) * spd, vy: Math.sin(dir) * spd,
+              pulse: Math.random() * Math.PI * 2, hits: 0, result: null
+            });
+          }
+        }
+        sound.spawn();
+      }
+
+      function updateZones(dt) {
+        const { w: vw, h: vh } = getWorldSize();
+        const topSafe = Math.min(120, vh * 0.15);
+        const edgePad = 14;
+        state.zones.forEach(z => { z.pulse += dt * 4.4; });
+        if (state.phase !== 'COUNTDOWN') return;
+        if (state.difficulty === 'medium') {
+          state.zones.forEach(z => {
+            z.phase += dt * z.freq;
+            const shift = Math.sin(z.phase) * 0.20;
+            if (z.axis === 'x') z.x = Math.max(edgePad, Math.min(vw - z.w - edgePad, z.baseX + z.w * shift));
+            else z.y = Math.max(topSafe, Math.min(vh - z.h - edgePad, z.baseY + z.h * shift));
+          });
+        } else if (state.difficulty === 'hard') {
+          const list = state.zones;
+          const minSpd = Math.min(vw, vh) * 0.16;
+          const maxSpd = Math.min(vw, vh) * 0.36;
+          for (let i = 0; i < list.length; i++) {
+            const z = list[i];
+            z.vx += (Math.random() - 0.5) * 150 * dt;
+            z.vy += (Math.random() - 0.5) * 150 * dt;
+            const mag = Math.hypot(z.vx, z.vy) || 1;
+            const clamped = Math.max(minSpd, Math.min(maxSpd, mag));
+            z.vx = (z.vx / mag) * clamped;
+            z.vy = (z.vy / mag) * clamped;
+            z.x += z.vx * dt;
+            z.y += z.vy * dt;
+            if (z.x < edgePad) { z.x = edgePad; z.vx = Math.abs(z.vx); }
+            else if (z.x + z.w > vw - edgePad) { z.x = vw - edgePad - z.w; z.vx = -Math.abs(z.vx); }
+            if (z.y < topSafe) { z.y = topSafe; z.vy = Math.abs(z.vy); }
+            else if (z.y + z.h > vh - edgePad) { z.y = vh - edgePad - z.h; z.vy = -Math.abs(z.vy); }
+          }
+          const clearance = 10;
+          for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) {
+              const a = list[i], b = list[j];
+              const aCx = a.x + a.w / 2, aCy = a.y + a.h / 2;
+              const bCx = b.x + b.w / 2, bCy = b.y + b.h / 2;
+              const penX = (a.w + b.w) / 2 + clearance - Math.abs(aCx - bCx);
+              const penY = (a.h + b.h) / 2 + clearance - Math.abs(aCy - bCy);
+              if (penX > 0 && penY > 0) {
+                if (penX < penY) {
+                  const half = penX / 2;
+                  if (aCx < bCx) { a.x -= half; b.x += half; } else { a.x += half; b.x -= half; }
+                  const tmp = a.vx; a.vx = b.vx; b.vx = tmp;
+                } else {
+                  const half = penY / 2;
+                  if (aCy < bCy) { a.y -= half; b.y += half; } else { a.y += half; b.y -= half; }
+                  const tmp = a.vy; a.vy = b.vy; b.vy = tmp;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // =====================================================================
+      // COLLISION / SCORING
+      // =====================================================================
+      function playerTouchesZone(player, zone) {
+        const body = player.trackedBody;
+        if (!body) return false;
+        if (body.screenLandmarks && body.screenLandmarks.length > 0) {
+          const indices = body.rawLandmarks
+            ? [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]
+            : body.screenLandmarks.map((_, k) => k);
+          for (const k of indices) {
+            const pt = body.screenLandmarks[k];
+            if (!pt || (pt.visibility !== undefined && pt.visibility < 0.4)) continue;
+            if (pt.x >= zone.x && pt.x <= zone.x + zone.w && pt.y >= zone.y && pt.y <= zone.y + zone.h) return true;
+          }
+        }
+        const ix = body.bbox.w * 0.15;
+        const iy = body.bbox.h * 0.12;
+        const bx = body.bbox.x + ix;
+        const by = body.bbox.y + iy;
+        const bw = body.bbox.w - ix * 2;
+        const bh = body.bbox.h - iy * 2;
+        return !(bx + bw < zone.x || bx > zone.x + zone.w || by + bh < zone.y || by > zone.y + zone.h);
+      }
+
+      function spawnPopup(x, y, text, color) {
+        state.popups.push({ x, y, text, color, alpha: 1, vy: -52 });
+      }
+
+      function evaluateRound() {
+        state.phase = 'EVAL';
+        state.evalRemaining = 1.1;
+        hudRoundLabel.textContent = 'SCORED';
+        hudRoundTimer.textContent = '0.0';
+        hudRoundBar.style.width = '0%';
+        let gainedAny = false;
+        let hitAny = false;
+        const targets = state.playMode === 'turns' ? [state.players[state.turnIndex]] : state.players;
+        targets.forEach(player => {
+          if (!player || !player.trackedBody) return;
+          let hits = 0;
+          state.zones.forEach(zone => {
+            if (playerTouchesZone(player, zone)) {
+              hits++;
+              zone.hits++;
+              zone.result = 'hit';
+              spawnPopup(zone.x + zone.w / 2, zone.y + zone.h / 2, `${player.symbol} HIT`, '#f43f5e');
+            }
+          });
+          let delta = 0, label = '', color = '#10b981';
+          if (hits === 0) { delta = 3; player.dodges += 1; gainedAny = true; label = `${player.symbol} +3`; color = '#10b981'; }
+          else if (hits === 1) { delta = 2; player.hits += 1; gainedAny = true; hitAny = true; label = `${player.symbol} +2 (1 hit)`; color = '#fbbf24'; }
+          else if (hits === 2) { delta = 1; player.hits += 2; gainedAny = true; hitAny = true; label = `${player.symbol} +1 (2 hits)`; color = '#fb923c'; }
+          else { delta = -(hits - 2); player.hits += hits; hitAny = true; label = `${player.symbol} ${delta} (${hits} hits)`; color = '#f43f5e'; }
+          player.score += delta;
+          const px = player.trackedBody.centerX;
+          const py = Math.max(88, player.trackedBody.topY - 24);
+          spawnPopup(px, py, label, color);
+        });
+        state.zones.forEach(z => { if (z.hits === 0) z.result = 'safe'; });
+        if (gainedAny && !hitAny) sound.safe();
+        else if (hitAny) sound.hit();
+        renderHudScores();
+      }
+
+      function nextRound() {
+        if (!state.running) return;
+        if (state.playMode === 'turns' && state.roundCount > 0) {
+          state.turnIndex = (state.turnIndex + 1) % state.players.length;
+        }
+        state.roundCount++;
+        state.phase = 'COUNTDOWN';
+        state.roundRemaining = state.roundDuration;
+        state.lastSecondTick = Math.ceil(state.roundDuration);
+        hudRoundLabel.textContent = 'COUNTDOWN';
+        renderTurnBadge();
+        spawnZones();
+      }
+
+      // =====================================================================
+      // HUD
+      // =====================================================================
+      function formatClock(sec) {
+        const s = Math.max(0, Math.ceil(sec));
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      }
+      function renderHudScores() {
+        hudScores.innerHTML = '';
+        state.players.forEach((p, idx) => {
+          const activeTurn = state.playMode === 'turns' && idx === state.turnIndex;
+          const item = document.createElement('div');
+          item.className = `bg-slate-900/90 backdrop-blur-md rounded-xl px-3 py-1.5 border flex items-center justify-between gap-2.5 shadow-lg ${
+            activeTurn ? 'border-amber-400 ring-2 ring-amber-400/40' : 'border-slate-700/80'
+          }`;
+          item.innerHTML = `
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${p.color.hex};"></span>
+              <span class="text-base leading-none">${p.symbol}</span>
+            </span>
+            <span class="font-arcade text-sm sm:text-base font-extrabold tabular-nums ${
+              p.score >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            }">${p.score}</span>`;
+          hudScores.appendChild(item);
+        });
+      }
+      function renderTurnBadge() {
+        if (state.playMode === 'turns') {
+          const p = state.players[state.turnIndex];
+          hudTurnBadge.textContent = `TURN ${p.symbol}`;
+          hudTurnBadge.style.backgroundColor = p.color.hex;
+          hudTurnBadge.style.color = '#090d16';
+          hudTurnBadge.classList.remove('hidden');
+        } else {
+          hudTurnBadge.classList.add('hidden');
+        }
+      }
+      function endMatch() {
+        state.running = false;
+        state.phase = 'OVER';
+        clearTimers();
+        stopCamera();
+        if (state.castActive && state.castConnection) {
+          try { state.castConnection.send(JSON.stringify({ type: 'clear' })); } catch (e) {}
+        }
+        hudLayer.classList.add('hidden');
+        loadingLayer.classList.add('hidden');
+        sound.end();
+        const sorted = [...state.players].sort((a, b) => (b.score - a.score) || (b.dodges - a.dodges));
+        if (sorted.length === 0) { menuModal.classList.remove('hidden'); return; }
+        const top = sorted[0].score;
+        const winners = sorted.filter(p => p.score === top);
+        gameoverWinner.textContent = winners.length === 1 ? `${winners[0].symbol} Wins!` : `Tie: ${winners.map(w => w.symbol).join(' ')}`;
+        gameoverList.innerHTML = '';
+        sorted.forEach((p, idx) => {
+          const rank = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+          const row = document.createElement('div');
+          row.className = `flex items-center justify-between p-3 rounded-2xl border ${
+            idx === 0 ? 'bg-amber-500/15 border-amber-400/60' : 'bg-slate-800/70 border-slate-700/70'
+          }`;
+          row.innerHTML = `
+            <div class="flex items-center gap-3">
+              <span class="font-arcade text-lg font-extrabold w-7 text-center">${rank}</span>
+              <span class="text-2xl leading-none">${p.symbol}</span>
+              <span class="text-xs text-slate-400">${p.dodges} clean • ${p.hits} hits</span>
+            </div>
+            <span class="font-arcade text-xl font-extrabold tabular-nums ${
+              p.score >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            }">${p.score} pts</span>`;
+          gameoverList.appendChild(row);
+        });
+        gameoverModal.classList.remove('hidden');
+      }
+
+      // =====================================================================
+      // RENDER
+      // =====================================================================
+      function roundRect(c, x, y, w, h, r) {
+        const rad = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + rad, y);
+        c.arcTo(x + w, y, x + w, y + h, rad);
+        c.arcTo(x + w, y + h, x, y + h, rad);
+        c.arcTo(x, y + h, x, y, rad);
+        c.arcTo(x, y, x + w, y, rad);
+        c.closePath();
+      }
+
+      function drawScene(dt) {
+        const isCast = state.castActive;
+        const c = isCast ? castCtx : ctx;
+        const { w: vw, h: vh } = getWorldSize();
+        c.clearRect(0, 0, vw, vh);
+
+        if (!state.demoMode && video.readyState >= 2 && video.videoWidth > 0) {
+          const scale = Math.max(vw / video.videoWidth, vh / video.videoHeight);
+          const dw = video.videoWidth * scale;
+          const dh = video.videoHeight * scale;
+          const ox = (vw - dw) / 2;
+          const oy = (vh - dh) / 2;
+          c.save();
+          c.translate(vw, 0);
+          c.scale(-1, 1);
+          c.drawImage(video, vw - (ox + dw), oy, dw, dh);
+          c.restore();
+          c.fillStyle = 'rgba(3, 7, 18, 0.24)';
+          c.fillRect(0, 0, vw, vh);
+        } else {
+          const bg = c.createLinearGradient(0, 0, vw, vh);
+          bg.addColorStop(0, '#090d16');
+          bg.addColorStop(1, '#172554');
+          c.fillStyle = bg;
+          c.fillRect(0, 0, vw, vh);
+        }
+
+        const urgency = state.phase === 'COUNTDOWN' ? 1 - (state.roundRemaining / state.roundDuration) : 1;
+
+        state.zones.forEach(z => {
+          c.save();
+          c.shadowColor = 'rgba(0, 0, 0, 0.45)';
+          c.shadowBlur = 14;
+          c.shadowOffsetY = 5;
+          c.fillStyle = '#ffffff';
+          roundRect(c, z.x, z.y, z.w, z.h, 16);
+          c.fill();
+          c.shadowColor = 'transparent';
+          roundRect(c, z.x, z.y, z.w, z.h, 16);
+          c.clip();
+
+          const cx = z.x + z.w / 2;
+          const cy = z.y + z.h / 2;
+          const ringR = Math.min(z.w, z.h) * (0.28 + Math.sin(z.pulse) * 0.04);
+          c.strokeStyle = 'rgba(220, 38, 38, 0.25)';
+          c.lineWidth = 2.5;
+          c.setLineDash([7, 6]);
+          c.beginPath();
+          c.arc(cx, cy, ringR, 0, Math.PI * 2);
+          c.stroke();
+          c.setLineDash([]);
+
+          const sweepY = z.y + 8 + ((Math.sin(z.pulse * 1.1) + 1) / 2) * (z.h - 16);
+          c.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+          c.lineWidth = 2;
+          c.beginPath();
+          c.moveTo(z.x + 6, sweepY);
+          c.lineTo(z.x + z.w - 6, sweepY);
+          c.stroke();
+
+          if (state.phase === 'EVAL') {
+            c.fillStyle = z.result === 'hit' ? 'rgba(244, 63, 94, 0.28)' : 'rgba(16, 185, 129, 0.22)';
+            c.fillRect(z.x, z.y, z.w, z.h);
+          }
+
+          const px = Math.min(z.w * 0.24, 34);
+          const py = Math.min(z.h * 0.24, 34);
+          c.lineCap = 'round';
+          c.lineWidth = Math.max(6, Math.min(z.w, z.h) * 0.09);
+          c.strokeStyle = '#dc2626';
+          c.beginPath();
+          c.moveTo(z.x + px, z.y + py);
+          c.lineTo(z.x + z.w - px, z.y + z.h - py);
+          c.moveTo(z.x + z.w - px, z.y + py);
+          c.lineTo(z.x + px, z.y + z.h - py);
+          c.stroke();
+
+          const len = Math.min(16, z.w * 0.15, z.h * 0.15);
+          c.strokeStyle = '#0f172a';
+          c.lineWidth = 3;
+          c.beginPath();
+          c.moveTo(z.x + 6, z.y + 6 + len); c.lineTo(z.x + 6, z.y + 6); c.lineTo(z.x + 6 + len, z.y + 6);
+          c.moveTo(z.x + z.w - 6 - len, z.y + 6); c.lineTo(z.x + z.w - 6, z.y + 6); c.lineTo(z.x + z.w - 6, z.y + 6 + len);
+          c.moveTo(z.x + 6, z.y + z.h - 6 - len); c.lineTo(z.x + 6, z.y + z.h - 6); c.lineTo(z.x + 6 + len, z.y + z.h - 6);
+          c.moveTo(z.x + z.w - 6 - len, z.y + z.h - 6); c.lineTo(z.x + z.w - 6, z.y + z.h - 6); c.lineTo(z.x + z.w - 6, z.y + z.h - 6 - len);
+          c.stroke();
+          c.restore();
+
+          c.save();
+          c.lineWidth = state.phase === 'EVAL' ? 5 : (3 + urgency * 2.5);
+          c.strokeStyle = state.phase === 'EVAL'
+            ? (z.result === 'hit' ? '#e11d48' : '#10b981')
+            : (urgency > 0.7 ? '#ef4444' : '#0f172a');
+          roundRect(c, z.x, z.y, z.w, z.h, 16);
+          c.stroke();
+          c.restore();
+        });
+
+        state.players.forEach((p, idx) => {
+          if (state.playMode === 'turns' && idx !== state.turnIndex) return;
+          const body = p.trackedBody;
+          if (!body) return;
+          const touching = state.zones.some(z => playerTouchesZone(p, z));
+          c.save();
+          if (state.showDetectionBoxes) {
+            c.strokeStyle = touching ? '#f43f5e' : p.color.hex;
+            c.lineWidth = touching ? 4 : 3;
+            c.setLineDash([9, 6]);
+            roundRect(c, body.bbox.x, body.bbox.y, body.bbox.w, body.bbox.h, 14);
+            c.stroke();
+            c.setLineDash([]);
+            if (body.rawLandmarks && body.screenLandmarks) {
+              c.strokeStyle = p.color.hex;
+              c.lineWidth = 3;
+              c.globalAlpha = 0.85;
+              for (const [a, b] of SKELETON_EDGES) {
+                const p1 = body.screenLandmarks[a];
+                const p2 = body.screenLandmarks[b];
+                if (p1 && p2 && p1.visibility > 0.4 && p2.visibility > 0.4) {
+                  c.beginPath();
+                  c.moveTo(p1.x, p1.y);
+                  c.lineTo(p2.x, p2.y);
+                  c.stroke();
+                }
+              }
+              c.globalAlpha = 1;
+            } else if (state.demoMode) {
+              c.fillStyle = p.color.tint;
+              roundRect(c, body.bbox.x, body.bbox.y, body.bbox.w, body.bbox.h, 14);
+              c.fill();
+            }
+          }
+          const head = (body.screenLandmarks && body.screenLandmarks[0])
+            ? body.screenLandmarks[0] : { x: body.centerX, y: body.topY };
+          const r = 22;
+          const bx = Math.max(r + 8, Math.min(vw - r - 8, head.x));
+          const by = Math.max(76, (state.showDetectionBoxes ? body.topY : head.y - 14) - r - 6);
+          c.fillStyle = touching ? '#e11d48' : '#0f172a';
+          c.beginPath();
+          c.arc(bx, by, r, 0, Math.PI * 2);
+          c.fill();
+          c.lineWidth = 3;
+          c.strokeStyle = p.color.hex;
+          c.beginPath();
+          c.arc(bx, by, r, 0, Math.PI * 2);
+          c.stroke();
+          c.font = '22px "Inter", sans-serif';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText(p.symbol, bx, by + 1);
+          c.restore();
+        });
+
+        for (let i = state.popups.length - 1; i >= 0; i--) {
+          const pop = state.popups[i];
+          pop.y += pop.vy * dt;
+          pop.alpha -= dt * 0.85;
+          if (pop.alpha <= 0) { state.popups.splice(i, 1); continue; }
+          c.save();
+          c.globalAlpha = Math.max(0, pop.alpha);
+          c.font = '800 21px "Space Grotesk", sans-serif';
+          c.textAlign = 'center';
+          c.lineWidth = 5;
+          c.strokeStyle = '#030712';
+          c.strokeText(pop.text, pop.x, pop.y);
+          c.fillStyle = pop.color;
+          c.fillText(pop.text, pop.x, pop.y);
+          c.restore();
+        }
+      }
+
+      function loop(now) {
+        if (!state.running) return;
+        try {
+          const dt = state.lastTime ? Math.min(0.1, (now - state.lastTime) / 1000) : 0.016;
+          state.lastTime = now;
+          state.matchRemaining -= dt;
+          hudMatchTime.textContent = formatClock(state.matchRemaining);
+          if (state.matchRemaining <= 0) {
+            hudMatchTime.textContent = '00:00';
+            endMatch();
+            return;
+          }
+          detectPlayers();
+          updateZones(dt);
+          if (state.phase === 'COUNTDOWN') {
+            state.roundRemaining -= dt;
+            const secCeil = Math.ceil(state.roundRemaining);
+            if (secCeil > 0 && secCeil !== state.lastSecondTick) {
+              state.lastSecondTick = secCeil;
+              sound.tick(secCeil <= 2);
+              hudRoundTimer.classList.remove('count-pop');
+              void hudRoundTimer.offsetWidth;
+              hudRoundTimer.classList.add('count-pop');
+            }
+            if (state.roundRemaining <= 0) {
+              evaluateRound();
+            } else {
+              hudRoundTimer.textContent = state.roundRemaining.toFixed(1);
+              hudRoundBar.style.width = `${Math.max(0, (state.roundRemaining / state.roundDuration) * 100)}%`;
+            }
+          } else if (state.phase === 'EVAL') {
+            state.evalRemaining -= dt;
+            if (state.evalRemaining <= 0) nextRound();
+          }
+          drawScene(dt);
+          if (state.castActive) {
+            mirrorCastToPhone();
+            const nowMs = performance.now();
+            if (nowMs - lastCastFrameAt > 66) {
+              lastCastFrameAt = nowMs;
+              sendCastFrame();
+            }
+          }
+          if (state.running) state.rafId = requestAnimationFrame(loop);
+        } catch (err) {
+          console.error('Loop error:', err);
+          endMatch();
+        }
+      }
+
+      // =====================================================================
+      // MATCH LIFECYCLE
+      // =====================================================================
+      async function startMatch() {
+        clearTimers();
+        unlockAudio();
+        state.players = [];
+        for (let i = 0; i < state.playerCount; i++) {
+          state.players.push({
+            id: i,
+            symbol: state.symbols[i] || SYMBOL_POOL[i],
+            color: PLAYER_COLORS[i],
+            score: 0, dodges: 0, hits: 0, trackedBody: null
+          });
+        }
+        const customVal = parseInt(customDurationInput.value, 10);
+        state.matchDuration = (!isNaN(customVal) && customVal >= 5) ? Math.min(600, customVal) : state.matchDuration;
+        menuModal.classList.add('hidden');
+        gameoverModal.classList.add('hidden');
+        await setupCameraAndPose();
+        state.matchRemaining = state.matchDuration;
+        state.roundCount = 0;
+        state.turnIndex = 0;
+        state.popups = [];
+        state.lastTime = performance.now();
+        state.running = true;
+        hudBottomNote.textContent = state.demoMode
+          ? 'Pointer mode: move outside X zones (0 hits: +3 • 1 hit: +2 • 2 hits: +1)'
+          : '0 hits: +3 • 1 hit: +2 • 2 hits: +1 • Missing player: 0';
+        renderHudScores();
+        hudLayer.classList.remove('hidden');
+        nextRound();
+        state.rafId = requestAnimationFrame(loop);
+      }
+
+      function goToMenu() {
+        state.running = false;
+        state.phase = 'IDLE';
+        clearTimers();
+        stopCamera();
+        hudLayer.classList.add('hidden');
+        gameoverModal.classList.add('hidden');
+        loadingLayer.classList.add('hidden');
+        menuModal.classList.remove('hidden');
+      }
+
+      document.getElementById('btn-start-match').addEventListener('click', startMatch);
+      document.getElementById('btn-retry').addEventListener('click', startMatch);
+      document.getElementById('btn-main-menu').addEventListener('click', goToMenu);
+      document.getElementById('btn-end-match').addEventListener('click', endMatch);
+      window.addEventListener('pagehide', stopCamera);
+    });
+  </script>
+</body>
+</html>
